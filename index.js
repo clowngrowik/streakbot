@@ -13,7 +13,7 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBit
 const stats = createStats({
   file: path.join(__dirname, 'data.db'),
   timeZone: env.TIMEZONE || 'UTC',
-  minDayMs: Number(env.STREAK_MIN_MINUTES || 5) * 60_000,
+  minMinutes: Number(env.STREAK_MIN_MINUTES || 5),
 });
 const keeper = createKeeper(client, { guildId: env.GUILD_ID, channelId: env.VOICE_CHANNEL_ID });
 
@@ -27,7 +27,7 @@ async function track() {
     for (const vs of [...guild.voiceStates.cache.values()]) {
       if (vs.channelId !== env.VOICE_CHANNEL_ID) continue;
       const m = vs.member ?? await guild.members.fetch(vs.id).catch(() => null);
-      if (m && !m.user.bot) members.push({ id: m.id, name: m.displayName });
+      if (m && !m.user.bot) members.push({ id: m.id, name: m.displayName, avatar: m.displayAvatarURL({ size: 128 }) });
     }
     stats.sync(members);
   } finally {
@@ -38,8 +38,10 @@ async function track() {
 const commands = [
   new SlashCommandBuilder().setName('top').setDescription('Кто больше всех сидит в войсе')
     .addIntegerOption(o => o.setName('period').setDescription('Период')
-      .addChoices({ name: '7 дней', value: 7 }, { name: '30 дней', value: 30 }, { name: 'Всё время', value: 0 })),
+      .addChoices({ name: 'Сегодня', value: 1 }, { name: '7 дней', value: 7 }, { name: '30 дней', value: 30 }, { name: 'Всё время', value: 0 })),
   new SlashCommandBuilder().setName('stats').setDescription('Время в войсе и стрик')
+    .addUserOption(o => o.setName('user').setDescription('Участник')),
+  new SlashCommandBuilder().setName('sessions').setDescription('Последние голосовые сессии')
     .addUserOption(o => o.setName('user').setDescription('Участник')),
   new SlashCommandBuilder().setName('status').setDescription('Состояние бота'),
 ];
@@ -54,22 +56,48 @@ client.on(Events.InteractionCreate, async i => {
     const id = (i.options.getUser('user') ?? i.user).id;
     const u = stats.leaderboard().find(x => x.id === id);
     content = u
-      ? `<@${id}>\nСегодня: ${duration(u.today)}\nВсего: ${duration(u.total)}\n🔥 Стрик: ${u.streak} дн. (рекорд ${u.best})`
+      ? `<@${id}>: уровень ${u.level}, ${u.title} (${u.xp} XP)\nОбщее время: ${duration(u.all)}\nВ среднем за день: ${duration(u.avg)}\nРекорд за день: ${duration(u.bestDay)}\n🔥 Стрик: ${u.streak} дн. (рекорд ${u.best})\nЗначки: ${u.badges.join(', ') || 'пока нет'}`
       : 'Данных пока нет.';
+  } else if (i.commandName === 'sessions') {
+    content = stats.sessions(i.options.getUser('user')?.id ?? i.user.id, 10)
+      .map(x => `${stats.stamp(x.start)} – ${stats.stamp(x.end)}: ${duration(x.end - x.start)}`).join('\n') || 'Сессий пока нет.';
   } else {
     const s = keeper.status;
     content = s.readySince ? `🟢 В канале ${duration(Date.now() - s.readySince)}` : `🔴 ${s.lastError ?? s.state}`;
   }
-  await i.reply({ content, allowedMentions: { parse: [] }, flags: i.commandName === 'status' ? MessageFlags.Ephemeral : undefined })
+  await i.reply({ embeds: [{ color: 0x8b5cf6, title: 'StreakBot', description: content }], allowedMentions: { parse: [] }, flags: i.commandName === 'status' ? MessageFlags.Ephemeral : undefined })
     .catch(console.error);
 });
+
+// Отчёт за прошлую неделю: по понедельникам с 10:00
+async function report() {
+  const channelId = stats.get('reportChannel', env.REPORT_CHANNEL_ID);
+  if (!channelId) return;
+  const { day, hour } = stats.clock();
+  const weekday = (new Date(day).getUTCDay() + 6) % 7;
+  const monday = stats.shift(day, -weekday);
+  if (stats.get('lastReport') === monday || (weekday === 0 && hour < 10)) return;
+  const range = [stats.shift(monday, -7), stats.shift(monday, -1)];
+  const users = stats.leaderboard(0, range);
+  if (!users.length) return;
+  const channel = await client.channels.fetch(channelId);
+  if (channel.guildId !== env.GUILD_ID) return;
+  const top = users.slice(0, 5).map((u, n) => `${n + 1}. <@${u.id}>: ${duration(u.total)}`).join('\n');
+  const busiest = stats.days(...range).sort((a, b) => b.ms - a.ms)[0];
+  const total = users.reduce((sum, u) => sum + u.total, 0);
+  await channel.send({ allowedMentions: { parse: [] }, embeds: [{ color: 0x8b5cf6, title: 'StreakBot: итоги недели',
+    description: `${top}\n\nОбщее время: ${duration(total)}\nУчастников: ${users.length}\nСамый активный день: ${busiest.day}` }] });
+  stats.set('lastReport', monday);
+}
 
 let timers = [];
 client.once(Events.ClientReady, async () => {
   console.log(`Бот запущен: ${client.user.tag}`);
   keeper.check();
-  timers = [setInterval(keeper.check, 10_000), setInterval(() => track().catch(console.error), 15_000)];
+  timers = [setInterval(keeper.check, 10_000), setInterval(() => track().catch(console.error), 15_000),
+    setInterval(() => report().catch(console.error), 600_000)];
   await track();
+  report().catch(console.error);
   await client.guilds.cache.get(env.GUILD_ID)?.commands.set(commands).catch(console.error);
 });
 client.on(Events.VoiceStateUpdate, () => track().catch(console.error));
