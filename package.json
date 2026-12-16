@@ -1,0 +1,8 @@
+{
+  "name": "voice-streak-bot",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": { "start": "node --env-file=.env index.js" },
+  "engines": { "node": ">=22.13" },
+  "dependencies": { "@discordjs/voice": "^0.19.2", "discord.js": "^14.28.0" }
+}
