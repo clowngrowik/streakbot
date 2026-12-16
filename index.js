@@ -11,7 +11,7 @@ for (const key of ['DISCORD_TOKEN', 'GUILD_ID', 'VOICE_CHANNEL_ID'])
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
 const stats = createStats({
-  file: path.join(__dirname, 'data.db'),
+  file: path.join(env.DATA_DIR || __dirname, 'data.db'),
   timeZone: env.TIMEZONE || 'UTC',
   minMinutes: Number(env.STREAK_MIN_MINUTES || 5),
 });
@@ -121,4 +121,8 @@ async function shutdown() {
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
 
-client.login(env.DISCORD_TOKEN);
+// без выхода из процесса бот с неверным токеном «висел» бы с работающим дашбордом
+client.login(env.DISCORD_TOKEN).catch(e => {
+  console.error('Не удалось войти в Discord:', e.message);
+  process.exit(1);
+});

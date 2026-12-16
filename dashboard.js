@@ -58,7 +58,7 @@ module.exports = function startDashboard({ stats, status, host, port, password }
   const auth = 'Basic ' + Buffer.from(`admin:${password}`).toString('base64');
   const token = crypto.randomBytes(16).toString('hex');
 
-  return http.createServer((req, res) => {
+  const handle = (req, res) => {
     const allowed = password ? req.headers.authorization === auth : /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host);
     if (!allowed) {
       res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="StreakBot"' });
@@ -96,5 +96,9 @@ module.exports = function startDashboard({ stats, status, host, port, password }
     res.end(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 ${settings ? '' : '<meta http-equiv="refresh" content="60">'}<title>StreakBot</title><style>${CSS}</style>
 <h1>StreakBot</h1><p>${state}, переподключений: ${Math.max(status.rebuilds, 0)}. <a href="/?settings">Настройки</a></p>${body}`);
+  };
+  return http.createServer((req, res) => {
+    // ошибка в одном запросе не должна ронять бота
+    try { handle(req, res); } catch (e) { console.error(e.message); res.writeHead(400); res.end(); }
   }).listen(port, host, () => console.log(`Dashboard: http://${host}:${port}`));
 };
